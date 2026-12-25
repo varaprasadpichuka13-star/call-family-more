@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -38,6 +39,8 @@ import androidx.core.content.FileProvider
 import com.ammaclose.app.data.*
 import com.ammaclose.app.media.AudioController
 import com.ammaclose.app.ui.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -52,7 +55,7 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = true
             isAppearanceLightNavigationBars = true
         }
-        setContent { AmmaTheme { AmmaApp() } }
+        setContent { AmmaTheme { AmmaApp(::GatewayServices) } }
     }
 }
 
@@ -60,11 +63,23 @@ private enum class Tab(val label: String) { HOME("Home"), MOSAM("Mosam Check"), 
 private enum class CheckState { INPUT, LOADING, RESULT }
 private enum class AssistantState { IDLE, RECORDING, PROCESSING, DONE, ERROR }
 
-@Composable private fun AmmaApp() {
+@Composable private fun AmmaApp(connect: (String, String) -> CloseServices) {
     val context = LocalContext.current
     val activity = context as ComponentActivity
     val store = remember { LocalStore(context) }
-    val mosamService: MosamService = remember { MockMosamService() }
+    val mock = remember { MockCloseServices() }
+    var services by remember { mutableStateOf<CloseServices>(mock) }
+    var showGateway by remember { mutableStateOf(false) }
+    var assistantJob by remember { mutableStateOf<Job?>(null) }
+    var mosamJob by remember { mutableStateOf<Job?>(null) }
+    var titleJob by remember { mutableStateOf<Job?>(null) }
+    var speechJob by remember { mutableStateOf<Job?>(null) }
+    var speechActive by remember { mutableStateOf(false) }
+    var assistantInput by remember { mutableStateOf("") }
+    var transcript by remember { mutableStateOf("") }
+    var cleaned by remember { mutableStateOf("") }
+    var assistantError by remember { mutableStateOf("") }
+    var suggesting by remember { mutableStateOf(false) }
     val audio = remember { AudioController(context) }
     val scope = rememberCoroutineScope()
     var onboarded by remember { mutableStateOf(store.onboarded) }
@@ -92,30 +107,120 @@ private enum class AssistantState { IDLE, RECORDING, PROCESSING, DONE, ERROR }
         if (number.isBlank()) { message("Add a trusted family number first."); tab = Tab.SETTINGS }
         else context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(number)}")))
     }
+    fun stopSpeech() {
+        speechJob?.cancel()
+        if (speechActive) audio.stopPlayback()
+        speechActive = false
+    }
+
+    fun listen(text: String) {
+        if (speechActive) { stopSpeech(); return }
+        if (recordingPurpose.isNotEmpty()) return
+        val selected = services
+        audio.stopPlayback()
+        playingId = null
+        speechActive = true
+        speechJob = scope.launch {
+            try {
+                val bytes = selected.speak(text)
+                audio.playSpeech(bytes, onError = {
+                    speechActive = false
+                    message("Could not play this speech.")
+                }) { speechActive = false }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                speechActive = false
+                message(error.message.takeIf { error is ServiceFailure } ?: "Could not play this speech.")
+            }
+        }
+    }
+
+    fun runCheck(source: String, input: suspend (CloseServices) -> String, release: () -> Unit = {}) {
+        val selected = services
+        checkSource = source
+        checkResult = null
+        checkState = CheckState.LOADING
+        mosamJob = scope.launch {
+            try {
+                if (!selected.live) delay(850)
+                checkResult = selected.check(input(selected))
+                checkState = CheckState.RESULT
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                message(error.message.takeIf { error is ServiceFailure } ?: "Analysis is unavailable.")
+                checkSource = "analysis unavailable"
+                checkResult = MosamResult(MOSAM_WARNING,
+                    "మేము ఈ సందేశాన్ని పరిశీలించలేకపోయాము. మీ కుటుంబ సభ్యుడితో నిర్ధారించుకోండి.",
+                    simulated = false)
+                checkState = CheckState.RESULT
+            }
+        }.also { it.invokeOnCompletion { release() } }
+    }
+
+    fun resetAssistant() {
+        assistantJob?.cancel()
+        stopSpeech()
+        transcript = ""
+        cleaned = ""
+        assistantInput = ""
+        assistantState = AssistantState.IDLE
+    }
+
     fun finishRecording() {
         val file = audio.finish()
         val purpose = recordingPurpose
         recordingPurpose = ""
-        if (file == null) { message("Recording was too short. Try again."); if (purpose == "assistant") assistantState = AssistantState.ERROR; return }
+        if (file == null) { message("Recording was too short. Try again."); if (purpose == "assistant") { assistantError = "Recording was too short."; assistantState = AssistantState.ERROR }; return }
         when (purpose) {
             "jar" -> { store.add(file, "Voice memory ${memories.size + 1}"); memories = store.memories(); message("Saved privately in Voice Jar") }
-            "mosam" -> { file.delete(); checkSource = "voice recording"; checkState = CheckState.LOADING
-                scope.launch { delay(850); checkResult = mosamService.check("voice preview"); checkState = CheckState.RESULT } }
-            "assistant" -> { file.delete(); assistantState = AssistantState.PROCESSING
-                scope.launch { delay(700); if (assistantState == AssistantState.PROCESSING) assistantState = AssistantState.DONE } }
+            "mosam" -> runCheck("voice recording", { it.transcribe(file) }) { file.delete() }
+            "assistant" -> {
+                val selected = services
+                assistantState = AssistantState.PROCESSING
+                assistantJob = scope.launch {
+                    try {
+                        if (!selected.live) delay(700)
+                        val original = selected.transcribe(file)
+                        if (selected.live) {
+                            transcript = original
+                            assistantInput = original
+                            cleaned = selected.cleanup(original)
+                        }
+                        assistantState = AssistantState.DONE
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        assistantError = error.message.takeIf { error is ServiceFailure } ?: "Could not process this recording."
+                        assistantState = AssistantState.ERROR
+                    }
+                }.also { it.invokeOnCompletion { file.delete() } }
+            }
             else -> file.delete()
         }
     }
-    fun cancelRecording() { audio.cancel(); recordingPurpose = ""; assistantState = AssistantState.IDLE }
+    fun cancelRecording() {
+        audio.cancel()
+        if (recordingPurpose == "assistant") resetAssistant()
+        recordingPurpose = ""
+    }
+    LaunchedEffect(recordingPurpose, services.live) {
+        if (services.live && recordingPurpose in listOf("assistant", "mosam")) {
+            delay(29_000)
+            finishRecording()
+        }
+    }
     fun startRecording(purpose: String) {
         try {
             val directory = if (purpose == "jar") store.audioDir else context.cacheDir
             val file = File(directory, "${UUID.randomUUID()}.m4a")
+            stopSpeech()
             audio.start(file)
             playingId = null
             recordingPurpose = purpose
             if (purpose == "assistant") assistantState = AssistantState.RECORDING
-        } catch (error: Exception) { message("Microphone unavailable: ${error.localizedMessage ?: "try again"}"); if (purpose == "assistant") assistantState = AssistantState.ERROR }
+        } catch (error: Exception) { message("Microphone unavailable: ${error.localizedMessage ?: "try again"}"); if (purpose == "assistant") { assistantError = "Microphone unavailable."; assistantState = AssistantState.ERROR } }
     }
     var grantedMic by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) }
     DisposableEffect(activity) {
@@ -173,19 +278,83 @@ private enum class AssistantState { IDLE, RECORDING, PROCESSING, DONE, ERROR }
         if (recordingPurpose.isNotEmpty()) { message("Finish or cancel the recording first."); return }
         if (playingId == memory.id) { audio.stopPlayback(); playingId = null; return }
         val file = store.file(memory) ?: return
-        try { audio.play(file) { playingId = null }; playingId = memory.id }
+        stopSpeech()
+        try {
+            audio.play(file, onError = { playingId = null; message("Could not play this recording") }) { playingId = null }
+            playingId = memory.id
+        }
         catch (error: Exception) { message("Could not play this recording"); playingId = null }
     }
     DisposableEffect(Unit) { onDispose { audio.close() } }
     LaunchedEffect(step) { if (step == -1 && !onboarded) { delay(1100); step = 0 } }
     BackHandler(enabled = !onboarded && step > 0) { step-- }
-    BackHandler(enabled = onboarded && tab != Tab.HOME) { tab = Tab.HOME }
+    fun navigate(item: Tab) {
+        if (tab != item) {
+            if (recordingPurpose.isNotEmpty()) cancelRecording()
+            stopSpeech()
+            if (tab == Tab.MOSAM && checkState == CheckState.LOADING) {
+                mosamJob?.cancel()
+                checkState = CheckState.INPUT
+            }
+            if (tab == Tab.HOME && assistantState == AssistantState.PROCESSING) resetAssistant()
+        }
+        tab = item
+    }
+    BackHandler(enabled = onboarded && tab != Tab.HOME) { navigate(Tab.HOME) }
     BackHandler(enabled = recordingPurpose.isNotEmpty()) { cancelRecording() }
 
-    if (renameTarget != null) AlertDialog(onDismissRequest = { renameTarget = null }, title = { Text("Rename memory") },
-        text = { TextEntry(renameText, { renameText = it }, "Name") }, confirmButton = {
-            TextButton(onClick = { renameTarget?.let { store.rename(it.id, renameText); memories = store.memories() }; renameTarget = null }, enabled = renameText.isNotBlank()) { Text("Save") }
-        }, dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } })
+    fun dismissRename() {
+        titleJob?.cancel()
+        suggesting = false
+        renameTarget = null
+    }
+
+    if (showGateway) GatewayDialog(services.live, { showGateway = false }, { address, token ->
+        try {
+            services = connect(address, token)
+            resetAssistant()
+            checkState = CheckState.INPUT
+            checkResult = null
+            showGateway = false
+            true
+        } catch (_: IllegalArgumentException) { false }
+          catch (_: java.net.URISyntaxException) { false }
+    }, {
+        services = mock
+        resetAssistant()
+        checkState = CheckState.INPUT
+        checkResult = null
+        showGateway = false
+    })
+
+    if (renameTarget != null) AlertDialog(onDismissRequest = ::dismissRename, title = { Text("Rename memory") },
+        text = {
+            Column(verticalArrangement = gap(3)) {
+                TextEntry(renameText, { renameText = it }, "Name")
+                val recording = renameTarget?.let(store::file)?.takeIf { it.extension == "m4a" }
+                if (services.live && recording != null) {
+                    Note("Suggest title sends this recording to the gateway and Sarvam. Limit 30 seconds.")
+                    if (suggesting) Loading("Suggesting a title…")
+                    else Link("Suggest title") {
+                        val selected = services
+                        suggesting = true
+                        titleJob = scope.launch {
+                            try { renameText = selected.title(selected.transcribe(recording)) }
+                            catch (error: CancellationException) { throw error }
+                            catch (error: Exception) {
+                                message(error.message.takeIf { error is ServiceFailure } ?: "Could not suggest a title.")
+                            }
+                            finally { suggesting = false }
+                        }
+                    }
+                }
+            }
+        }, confirmButton = {
+            TextButton(onClick = {
+                renameTarget?.let { store.rename(it.id, renameText); memories = store.memories() }
+                dismissRename()
+            }, enabled = renameText.isNotBlank() && !suggesting) { Text("Save") }
+        }, dismissButton = { TextButton(onClick = ::dismissRename) { Text("Cancel") } })
 
     if (!onboarded) {
         Onboarding(grantedMic, step, { step-- }, language, { language = it; store.language = it }, demoState, { demoState = it }, familyName,
@@ -197,10 +366,6 @@ private enum class AssistantState { IDLE, RECORDING, PROCESSING, DONE, ERROR }
             })
     } else {
 
-        fun navigate(item: Tab) {
-            if (tab != item && recordingPurpose.isNotEmpty()) cancelRecording()
-            tab = item
-        }
         Scaffold(containerColor = Palette.background, bottomBar = {
             Column(full.background(Palette.raised).navigationBarsPadding()) {
                 HorizontalDivider(color = Palette.border)
@@ -228,23 +393,52 @@ private enum class AssistantState { IDLE, RECORDING, PROCESSING, DONE, ERROR }
                         Tab.HOME -> {
                             Heading("Close")
                             Column(verticalArrangement = gap(3)) {
-                                Item("","Voice assistant",if (assistantEnabled) "In-app preview" else "Off",checked = assistantEnabled) {
+                                Item("","Voice assistant",if (!assistantEnabled) "Off" else if (services.live) "Gateway mode" else "In-app preview",checked = assistantEnabled) {
                                     if (recordingPurpose.isNotEmpty()) cancelRecording()
                                     assistantEnabled = !assistantEnabled
                                     store.assistantEnabled = assistantEnabled
-                                    assistantState = AssistantState.IDLE
+                                    resetAssistant()
                                 }
                                 if (assistantEnabled) when (assistantState) {
-                                    AssistantState.RECORDING -> { controls(); Note("Audio is discarded when you finish.") }
-                                    AssistantState.PROCESSING -> Loading("Processing preview…")
-                                    AssistantState.DONE, AssistantState.ERROR -> {
-                                        if (assistantState == AssistantState.ERROR) Text("Recording failed. Try again.", color = Palette.danger)
-                                        else Copy("Preview only. Speech playback and text insertion are unavailable.")
-                                        Link("Reset preview") { assistantState = AssistantState.IDLE }
+                                    AssistantState.RECORDING -> {
+                                        controls()
+                                        Note(if (services.live) "Finish to send this recording to Sarvam through the gateway."
+                                            else "Audio is discarded when you finish.")
                                     }
-                                    else -> PairActions {
-                                        Action("Speak", { requestRecording("assistant") },Modifier.weight(1f),icon = "wave")
-                                        Action("Listen", { assistantState = AssistantState.DONE },Modifier.weight(1f),true,icon = "listen")
+                                    AssistantState.PROCESSING -> {
+                                        Loading(if (services.live) "Transcribing and cleaning up…" else "Processing preview…")
+                                        Link("Cancel", ::resetAssistant)
+                                    }
+                                    AssistantState.DONE, AssistantState.ERROR -> {
+                                        if (assistantState == AssistantState.ERROR) Text(assistantError, color = Palette.danger)
+                                        if (services.live) {
+                                            if (transcript.isNotBlank()) Copy("Transcript: $transcript")
+                                            if (cleaned.isNotBlank()) {
+                                                Copy("Suggested message: $cleaned")
+                                                Note("Review names, numbers and meaning before using the suggestion.")
+                                            }
+                                            if (assistantInput.isNotBlank()) {
+                                                Link(if (speechActive) "Stop speech" else "Listen in Telugu") {
+                                                    listen(cleaned.ifBlank { assistantInput })
+                                                }
+                                            }
+                                        } else if (assistantState == AssistantState.DONE) {
+                                            Copy("Preview only. Speech playback and text insertion are unavailable.")
+                                        }
+                                        Link(if (services.live) "Start over" else "Reset preview", ::resetAssistant)
+                                    }
+                                    else -> {
+                                        if (services.live) {
+                                            Note("Speak or listen to send your audio or text to the gateway and Sarvam.")
+                                            TextEntry(assistantInput, { assistantInput = it }, "Telugu text", 3)
+                                        }
+                                        PairActions {
+                                            Action("Speak", { requestRecording("assistant") },Modifier.weight(1f),icon = "wave")
+                                            Action(if (speechActive) "Stop" else "Listen", {
+                                                if (services.live) listen(assistantInput) else assistantState = AssistantState.DONE
+                                            }, Modifier.weight(1f), true, icon = "listen",
+                                                enabled = !services.live || assistantInput.isNotBlank())
+                                        }
                                     }
                                 }
                             }
@@ -268,18 +462,20 @@ private enum class AssistantState { IDLE, RECORDING, PROCESSING, DONE, ERROR }
                         }
                         Tab.MOSAM -> Mosam(checkText,{ checkText = it },checkState,checkSource,checkResult,
                             recordingPurpose == "mosam",controls,{ requestRecording("mosam") },{
-                                checkSource = "pasted message"
-                                checkState = CheckState.LOADING
-                                scope.launch { delay(850); checkResult = mosamService.check(checkText); checkState = CheckState.RESULT }
-                            },{ checkState = CheckState.INPUT; checkText = "" },{ dial(store.familyPhone) },{ dial("1930") },
-                            { message("Telugu speech playback is unavailable in this preview.") })
+                                val input = checkText
+                                runCheck("pasted message", { input })
+                            },{ stopSpeech(); checkState = CheckState.INPUT; checkText = "" },
+                            { stopSpeech(); dial(store.familyPhone) },{ stopSpeech(); dial("1930") }, {
+                                checkResult?.let { listen(it.warningTelugu + " " + it.explanation) }
+                            }, services.live, speechActive)
                         Tab.JAR -> VoiceJar(memories,store,recordingPurpose == "jar",controls,{ requestRecording("jar") },
                             { importAudio.launch(arrayOf("audio/*")) },playingId,::play,
                             { renameTarget = it; renameText = it.name },::share,{
                                 if (playingId == it.id) { audio.stopPlayback(); playingId = null }
                                 store.delete(it.id); memories = store.memories()
                             })
-                        Tab.SETTINGS -> Settings(language,{ language = it; store.language = it },assistantEnabled,
+                        Tab.SETTINGS -> {
+                          Settings(language,{ language = it; store.language = it },assistantEnabled,
                             { assistantEnabled = it; store.assistantEnabled = it },floatingEnabled,
                             { floatingEnabled = it; store.floatingEnabled = it },familyName,{ familyName = it },familyPhone,
                             { familyPhone = it },::chooseContact,::saveFamily,grantedMic,
@@ -287,11 +483,37 @@ private enum class AssistantState { IDLE, RECORDING, PROCESSING, DONE, ERROR }
                                 audio.stopPlayback(); playingId = null
                                 store.clearAudio(); memories = store.memories(); message("Voice Jar recordings deleted")
                             })
+                          Item("wave", "Voice services", if (services.live) "Gateway mode" else "Preview mode") { showGateway = true }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable private fun GatewayDialog(
+    live: Boolean, dismiss: () -> Unit, connect: (String, String) -> Boolean, disconnect: () -> Unit
+) {
+    var address by remember { mutableStateOf("") }
+    var session by remember { mutableStateOf("") }
+    var invalid by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Voice services") }, text = {
+        Column(verticalArrangement = gap(3)) {
+            if (live) Note("Gateway mode is active for this session.")
+            else {
+                Note("Use an HTTPS gateway and a temporary session issued by its operator. Selected voice and text requests leave this device.")
+                TextEntry(address, { address = it }, "Gateway HTTPS address")
+                OutlinedTextField(session, { session = it }, label = { Text("Gateway session") },
+                    visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                if (invalid) Note("Enter an HTTPS origin and a valid gateway session.")
+            }
+        }
+    }, confirmButton = {
+        if (live) TextButton(onClick = disconnect) { Text("Use preview mode") }
+        else TextButton(onClick = { invalid = !connect(address, session.trim()) },
+            enabled = address.isNotBlank() && session.isNotBlank()) { Text("Use gateway") }
+    }, dismissButton = { TextButton(onClick = dismiss) { Text("Close") } })
 }
 
 @Composable private fun Languages(language: String, change: (String) -> Unit) {
@@ -337,7 +559,7 @@ private enum class AssistantState { IDLE, RECORDING, PROCESSING, DONE, ERROR }
                         Spacer(Modifier.weight(1f))
                         Box(full,Alignment.Center) { Wave(width = 248.dp) }
                         Spacer(Modifier.weight(1f))
-                        Note("Your trusted contact and recordings stay on this device.")
+                        Note("Your trusted contact stays on this device. Preview mode keeps recordings here.")
                     }
                     1 -> {
                         Heading("Choose a language")
@@ -390,14 +612,15 @@ private enum class AssistantState { IDLE, RECORDING, PROCESSING, DONE, ERROR }
 @Suppress("DEPRECATION")
 @Composable private fun Mosam(text: String,onText: (String) -> Unit,state: CheckState,source: String,result: MosamResult?,
     recording: Boolean,controls: @Composable () -> Unit,record: () -> Unit,check: () -> Unit,another: () -> Unit,
-    family: () -> Unit,helpline: () -> Unit,listen: () -> Unit) {
+    family: () -> Unit,helpline: () -> Unit,listen: () -> Unit,live: Boolean,speaking: Boolean) {
     Heading("Mosam Check")
     when (state) {
         CheckState.INPUT -> {
-            Note("Demo only. Close can’t verify whether a message is safe.")
+            Note(if (live) "Checking sends your message or audio to the gateway and Sarvam. Close can’t verify safety."
+                else "Demo only. Close can’t verify whether a message is safe.")
             if (recording) {
                 controls()
-                Note("This recording will be discarded.")
+                Note(if (live) "Finish to send this recording for analysis." else "This recording will be discarded.")
             } else {
                 Column(full.padding(vertical = 12.dp),gap(2),Alignment.CenterHorizontally) {
                     Round("mic","Record your concern",record,true,72.dp)
@@ -416,17 +639,17 @@ private enum class AssistantState { IDLE, RECORDING, PROCESSING, DONE, ERROR }
                 Action("Check message",check,enabled = text.isNotBlank())
             }
         }
-        CheckState.LOADING -> Loading("Preparing a simulated result…")
+        CheckState.LOADING -> Loading(if (live) "Checking for warning signs…" else "Preparing a simulated result…")
         CheckState.RESULT -> {
-            Note("Simulated result · $source")
+            Note(if (result?.simulated == true) "Simulated result · $source" else "Mosam Check · $source")
             Glyph("warning",Palette.accent,32.dp)
             Text(result?.warningTelugu.orEmpty(),style = type(22,36,true,telugu),color = Palette.danger)
             Text(result?.explanation.orEmpty(),style = type(18,32,face = telugu))
-            Note("This sample can’t confirm that a message is safe.")
+            Note("Close can’t confirm that a message is safe.")
             Column(full,gap(3)) {
                 Action("Call Family",family,icon = "phone")
                 Action("Call 1930",helpline,secondary = true,icon = "phone")
-                PairActions { Box(Modifier.weight(1f)) { Link("Listen again",listen) }; Box(Modifier.weight(1f)) { Link("Check another",another) } }
+                PairActions { Box(Modifier.weight(1f)) { Link(if (speaking) "Stop speech" else "Listen again",listen) }; Box(Modifier.weight(1f)) { Link("Check another",another) } }
             }
         }
     }

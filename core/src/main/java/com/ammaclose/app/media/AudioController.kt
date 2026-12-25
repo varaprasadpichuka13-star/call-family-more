@@ -40,17 +40,56 @@ class AudioController(private val context: Context) {
         return try { active.stop(); file } catch (_: RuntimeException) { file?.delete(); null } finally { active.release() }
     }
     fun cancel() { finish()?.delete() }
-    fun play(file: File, onDone: () -> Unit) {
-        stopPlayback()
-        player = MediaPlayer().apply {
-            setDataSource(file.absolutePath)
-            setOnCompletionListener { stopPlayback(); onDone() }
-            prepare()
-            start()
+    private var playbackCleanup: (() -> Unit)? = null
+
+    fun play(file: File, onError: () -> Unit, onDone: () -> Unit) {
+        playFile(file, null, onError, onDone)
+    }
+
+    fun playSpeech(bytes: ByteArray, onError: () -> Unit, onDone: () -> Unit) {
+        val file = File.createTempFile("speech-", ".wav", context.cacheDir)
+        try {
+            file.writeBytes(bytes)
+            playFile(file, { file.delete() }, onError, onDone)
+        } catch (error: Exception) {
+            file.delete()
+            throw error
         }
     }
-    fun stopPlayback() { player?.release(); player = null }
+
+    private fun playFile(file: File, cleanup: (() -> Unit)?, onError: () -> Unit, onDone: () -> Unit) {
+        stopPlayback()
+        val active = MediaPlayer()
+        player = active
+        playbackCleanup = cleanup
+        try {
+            active.setDataSource(file.absolutePath)
+            active.setOnPreparedListener {
+                if (player === active) {
+                    try { active.start() }
+                    catch (_: IllegalStateException) { stopPlayback(); onError() }
+                }
+            }
+            active.setOnCompletionListener {
+                if (player === active) { stopPlayback(); onDone() }
+            }
+            active.setOnErrorListener { _, _, _ ->
+                if (player === active) { stopPlayback(); onError() }
+                true
+            }
+            active.prepareAsync()
+        } catch (error: Exception) {
+            stopPlayback()
+            throw error
+        }
+    }
+
+    fun stopPlayback() {
+        val active = player
+        player = null
+        active?.release()
+        playbackCleanup?.invoke()
+        playbackCleanup = null
+    }
     fun close() { cancel(); stopPlayback() }
 }
-
-
