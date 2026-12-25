@@ -1,0 +1,88 @@
+@font-face{font-family:DM;src:url(/dmsans.ttf);font-weight:100 900}
+@font-face{font-family:Lora;src:url(/lora.ttf);font-weight:400 700}
+@font-face{font-family:Telugu;src:url(/notosanstelugu.ttf);font-weight:100 900}
+:root{--bg:#fcfcfc;--surface:#f5f5f5;--raised:#fff;--primary:#2a2c33;--on-primary:#fff;--text:#1f1f1f;--secondary:#3d3d3d;--muted:#666;--border:#e6e6e6;--subtle:#f0f0f0;--accent:#c4733d;--link:#3333cc;--danger:#a21913;--target:48px;--gutter:20px;--field:12px;--modal:20px}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--subtle);color:var(--text);font:400 1rem/1.5 DM,Telugu,sans-serif;font-optical-sizing:none;display:grid;place-content:center;grid-template-columns:min(100%,412px);grid-template-rows:auto minmax(0,892px);height:100dvh;overflow-wrap:anywhere}
+header,.row,.line,.progress,.memory,.controls,.loading{display:flex;align-items:center;gap:12px}
+header,.line,.controls{justify-content:space-between}
+header{padding-inline:12px;color:var(--muted);font-size:.8125rem}
+header button{font-size:inherit;background:none;color:var(--text);padding:0}
+#phone{display:flex;flex-direction:column;position:relative;background:var(--bg);overflow:hidden}
+@media(min-width:460px){body{padding-bottom:16px}#phone{border-radius:24px;outline:1px solid var(--border)}}
+main,form,.stack,.middle{display:flex;flex-direction:column;gap:12px}
+main{flex:1;overflow-y:auto;scrollbar-width:none;gap:20px;padding:var(--gutter)}
+main>*,svg,button{flex-shrink:0}
+main::-webkit-scrollbar,dialog::-webkit-scrollbar,textarea::-webkit-scrollbar{display:none}
+main.setup{gap:16px;padding:24px}
+h1,h2,p,form{margin:0}
+h1,h2{font:500 1.75rem/2.25rem Lora,Telugu,serif;letter-spacing:-.035rem}
+h1{display:flex;align-items:center;min-height:48px}
+h2{font-size:1.25rem;line-height:1.75rem;letter-spacing:normal}
+p,label{font:400 .875rem/1.25rem DM,Telugu,sans-serif;color:var(--muted)}
+.copy{color:var(--secondary)}
+button{display:flex;align-items:center;justify-content:center;gap:8px;font:500 .9375rem/1.375rem DM,Telugu,sans-serif;cursor:pointer;border:0;border-radius:100px;padding:8px 12px;min-height:var(--target);background:var(--primary);color:var(--on-primary);overflow-wrap:anywhere}
+button:active{opacity:.72}
+button:disabled{background:var(--subtle);color:var(--muted);cursor:default}
+.secondary,.soft{background:var(--surface);color:var(--text)}
+.link,.plain,.name,.item,nav button{background:none;color:var(--text);padding:0;border-radius:0}
+.link{color:var(--link);padding-inline:8px;align-self:flex-start}
+.row>*{flex:1}
+.line .link{flex:none}
+.round{width:48px;height:48px;padding:0}
+.mic{width:72px;height:72px}
+.voice,.privacy{padding-block:12px}
+.middle{gap:8px;align-items:center}
+.space{flex:1 0 0}
+.setup .middle{gap:16px}
+.empty{padding-block:48px;text-align:center}
+.progress{min-height:48px;margin-bottom:24px}
+.progress>div{display:flex;gap:4px;flex:1}
+.progress b{flex:1;height:4px;background:var(--border);border-radius:4px}
+.progress .filled{background:var(--primary)}
+.item,.name{width:100%;font-size:1rem;line-height:1.5rem;text-align:left;justify-content:flex-start}
+.item,.memory{border-bottom:1px solid var(--subtle);min-height:60px;padding:8px 0;gap:12px}
+.item span,.name{flex:1}
+.item>svg:last-child{color:var(--muted)}
+.choice>svg:last-child{color:var(--link)}
+.item i{background:var(--muted);width:44px;border-radius:22px;padding:3px;flex:none}
+.item i:before{content:"";display:block;background:white;width:20px;height:20px;border-radius:50%}
+[aria-checked=true] i{background:var(--primary)}
+[aria-checked=true] i:before{transform:translateX(18px)}
+.memory{padding-block:12px}
+.name{display:block}
+input,textarea{display:block;width:100%;font:400 1rem/1.5rem DM,Telugu,sans-serif;background:var(--raised);color:var(--text);border:1px solid var(--border);border-radius:var(--field);padding:11px;resize:none;scrollbar-width:none;margin-top:4px;min-height:48px}
+:focus-visible{outline:2px solid var(--link);outline-offset:1px}
+.danger{color:var(--danger)}
+.warning{color:var(--accent);display:flex}
+[lang=te]{font:400 1.125rem/2rem Telugu,sans-serif}
+.danger[lang=te]{font:500 1.375rem/2.25rem Telugu,sans-serif}
+.controls{width:min(280px,100%)}
+.wave{width:min(176px,100%);height:48px;align-self:center;stroke:var(--primary);stroke-width:2;stroke-linecap:round}
+.wide{width:min(248px,100%)}
+.live{width:140px;flex-shrink:1;stroke:var(--accent)}
+.live path{transform-origin:center;animation:pulse .55s ease-in-out infinite alternate}
+.live path:nth-child(3n){animation-delay:-.4s}
+.live path:nth-child(2n){animation-duration:.32s}
+.loading i{border:2px solid var(--primary);border-right-color:transparent;width:20px;height:20px;border-radius:50%;animation:spin .85s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{from{transform:scaleY(.24)}to{transform:scaleY(1.1)}}
+@media(prefers-reduced-motion:reduce){.live path{animation:none}}
+nav{display:flex;background:var(--raised);border-top:1px solid var(--border)}
+nav:empty{display:none}
+nav button{flex:1;flex-direction:column;gap:0;min-height:72px;font-size:.75rem;line-height:1.125rem;color:var(--muted);padding-block:8px}
+nav button:nth-child(2){flex:1.28}
+nav i{display:grid;place-items:center;width:48px;height:32px;border-radius:24px}
+nav [aria-current]{color:var(--text)}
+nav [aria-current] i{background:var(--surface)}
+dialog{width:min(90%,360px);color:inherit;border:none;border-radius:var(--modal);padding:24px;scrollbar-width:none;max-height:88dvh}
+dialog::backdrop{background:#14141450}
+dialog.sheet{width:min(100%,412px);max-width:100%;margin:auto auto max(0px,calc((100dvh - 940px)/2)) auto;border-radius:20px 20px 0 0;padding:20px}
+.sheet form:before{content:"";align-self:center;background:var(--border);width:32px;height:4px;border-radius:4px;margin-bottom:12px}
+output:not(:empty){display:block;color:var(--text);font-weight:500}
+nav{flex-shrink:0}
+@media(min-width:460px){dialog.sheet{margin-bottom:max(16px,calc((100dvh - 924px)/2))}}
+@media(max-width:20rem){.row{align-items:stretch;flex-direction:column}.row>*{align-self:stretch}}
+
+@container (max-width:17rem){.row{align-items:stretch;flex-direction:column}.row>*{align-self:stretch}}
+main{container-type:inline-size}
