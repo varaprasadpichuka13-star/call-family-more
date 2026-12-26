@@ -1,0 +1,4 @@
+<resources>
+    <bool name="floating_available">false</bool>
+    <string name="floating_description">Sideby uses keyboard position and editor information to show a mic above your keyboard. Tap it to record locally and finish to insert a simulated draft. Completed audio stays in Voice Jar unless history is off. Sideby does not read chat history or send messages.</string>
+</resources>

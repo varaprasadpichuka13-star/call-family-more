@@ -1,7 +1,8 @@
 const $ = selector => document.querySelector(selector)
 const main = $('main'), dialog = $('dialog')
 const tabs = ['Home','Mosam Check','Voice Jar','Settings']
-let step = -1, tab = 0, lang = 'te', demo = false, mic = false, family = '', enabled = true, floating = false
+let step = 0, tab = 0, lang = 'te', demo = 0, mic = false, family = '', enabled = true, floating = false
+let keyboardDemo = false
 let recording = false, assistant = 'Ready to speak', check = '', memories = [], playing, toast, transition, playback
 const fields = {name:'',phone:'',message:''}
 const esc = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
@@ -33,17 +34,32 @@ function item(glyph,label,action,detail='',mode='',value=false){
 const languages=()=>group(item('','తెలుగు','te','','choice',lang==='te')+item('','English','en','','choice',lang==='en'))
 const contact=()=>stack('<label>Name<input id="name" value="'+esc(fields.name)+'"></label><label>Phone number<input id="phoneNumber" type="tel" value="'+esc(fields.phone)+'"></label>'+
  alt(icon('user',20)+'Choose from contacts','pick')+btn('Save contact','save','',fields.phone.trim()?'':'disabled'))
+const sample='[Demo] Amma, I will call tonight.'
+const keyboard=()=>item('mic','Floating mic','floating',floating?'On · Above your regular keyboard':'Set up above your keyboard')+note('Demo inserts sample text. Only you can send it.')
 function onboarding(){
- if(step<0)return space+middle(wave()+heading('Close'))+space
- const progress='<div class="progress">'+(step?circle('back','Back','back','soft'):'')+'<div>'+Array.from({length:6},(_,i)=>'<b class="'+(i<=step?'filled':'')+'"></b>').join('')+'</div>'+note((step+1)+' of 6')+'</div>'
- const pages=[
- heading('Welcome to Close')+copy('Keep family calls and voice memories in one place.')+space+wave('wide')+space+note('Your trusted contact and recordings stay on this device.'),
- heading('Choose a language')+copy('We’ll save your preference. Menus stay in English for now.')+languages()+space,
- heading('Try the assistant')+copy('See a sample without turning on your microphone.')+space+middle((demo?title('“Amma, I will call tonight.”'):wave())+btn(icon('wave',20)+(demo?'Try again':'Try sample'),'demo'))+space,
- heading('Microphone access')+copy('Close needs your microphone to record. You can also allow access when you first record.')+btn(icon('mic',20)+(mic?'Microphone allowed':'Allow microphone'),'permission','',mic?'disabled':'')+space,
- heading('A trusted person')+copy('Choose someone to reach with Call Family.')+contact()+space,
- heading('You’re ready')+copy('You can change your preferences in Settings.')+space+wave('wide')+space+note('Mosam Check shows a sample warning. It can’t verify safety.')]
- return progress+pages[step]+btn(step===0?'Get started':step===5?'Open Close':'Continue','next',step===4||step===3&&!mic?'secondary':'')
+ const progress='<div class="progress">'+(step?circle('back','Back','back','soft'):'')+title('Close')+space+note((step+1)+' of 2')+'</div>'
+ if(keyboardDemo){
+   const busy=assistant==='Processing preview'
+   const draft=assistant==='Sample text ready'?sample:''
+   const panel=recording?controls():busy?loading('Processing sample…')+link('Cancel','cancel'):
+      circle('mic','Demo microphone','record')
+   return row(title('Floating mic · Simulation')+link('Close','open'))+note('Test message · Nothing will be sent')+space+'<div class="floating">'+panel+'</div>'+
+     '<label>Message<input id="draft" value="'+draft+'"></label>'+
+     '<div class="keys" aria-hidden="true">Q W E R T Y U I O P<br>A S D F G H J K L<br>Z X C V B N M<br>Space</div>'
+ }
+ if(step===0){
+   const phrase=lang==='te'?'అమ్మా, రాత్రి ఫోన్ చేస్తాను.':'Amma, I’ll call tonight.'
+   return progress+heading('Speak a message')+copy('Tap the mic. Speak. Review before sending.')+space+
+    note('How it works')+'<div class="example">'+copy(['Message','Speaking…','Processing…',phrase][demo])+
+    middle([icon('mic'),wave('live'),loading('Processing…'),icon('check')][demo])+'</div>'+space+
+    note('Preferred language')+languages()+btn('Continue','next')
+ }
+ const busy=assistant==='Processing preview'
+ const done=assistant==='Sample text ready'
+ const practice=!mic?btn('Allow microphone','permission'):recording?controls():busy?loading('Processing sample…')+link('Cancel','cancel'):
+   done?'<label>Practice draft<input id="draft" value="'+sample+'"></label>'+note('Review or edit. Nothing is sent.')+link('Try again','cancel'):btn(icon('mic')+'Tap to speak','record')
+ return progress+heading('Try voice typing')+copy('Simulation only. No audio is recorded.')+space+practice+space+
+    (recording||busy?'':done?btn('Open Close','open'):link('Set up later','open'))
 }
 const controls=()=>middle(note('Recording')+'<div class="controls">'+circle('cancel','Cancel recording','cancel','soft')+wave('live')+circle('check','Finish recording','finish')+'</div>')
 const loading=t=>'<div class="loading" role="status"><i></i>'+note(t)+'</div>'
@@ -55,10 +71,10 @@ function home(){
  let content=row(btn(icon('wave',20)+'Speak','record')+alt(icon('listen',20)+'Listen','listen'))
  if(recording)content=controls()+note('Audio is discarded when you finish.')
  else if(assistant==='Processing preview')content=loading('Processing preview…')
- else if(assistant!=='Ready to speak')content=(assistant==='Something went wrong'?'<div class="danger">Recording failed. Try again.</div>':copy('Preview only. Speech playback and text insertion are unavailable.'))+link('Reset preview','cancel')
- return heading('Close')+stack(item('','Voice assistant','enabled',enabled?'In-app preview':'Off','switch',enabled)+(enabled?content:''))+
- group(item('shield','Mosam Check','tab1')+item('phone','Call Family','call',esc(savedName)))+
- group('<div class="line">'+title('Recent memories')+link('Voice Jar','tab2')+'</div>'+(memories.slice(0,3).map((m,i)=>memory(m,i,false)).join('')||note('No voice memories yet.')))
+ else if(assistant!=='Ready to speak')content=(assistant==='Something went wrong'?'<div class="danger">Recording failed. Try again.</div>':copy(sample))+link('Reset preview','cancel')
+ return heading('Close')+stack(item('','Voice assistant','enabled',enabled?'In-app preview':'Off','switch',enabled)+(enabled?content+(assistant==='Ready to speak'?keyboard():''):''))+
+ group(item('phone','Call Family','call',esc(savedName)))+
+ group('<div class="line">'+title('Recent memories')+link('Voice Jar','tab2')+'</div>'+(memories.slice(0,3).map((m,i)=>memory(m,i,false)).join('')||note('No voice memories yet.')))+item('shield','Mosam Check','tab1')
 }
 function mosam(){
  const top=heading('Mosam Check')
@@ -73,7 +89,7 @@ function jar(){
  (memories.length?group(memories.map((m,i)=>memory(m,i)).join('')):'<div class="empty">'+middle(wave()+title('No memories yet')+note('Recordings and imports stay on this device.'))+'</div>'))
 }
 function settings(){
- return heading('Settings')+group(note('Preferences')+item('language','Language','language',lang==='te'?'తెలుగు':'English')+item('wave','Voice assistant','enabled','In-app preview','switch',enabled)+item('settings','Floating button','floating','Preference only','switch',floating))+
+ return heading('Settings')+group(note('Preferences')+item('language','Language','language',lang==='te'?'తెలుగు':'English')+item('wave','Voice assistant','enabled','In-app preview','switch',enabled)+(enabled?keyboard():'')+item('mic','Practice voice typing','practice'))+
  group(note('Family and permissions')+item('user','Trusted contact','contact',esc(savedName||family||'Add a person'))+item('mic','Microphone','permission',mic?'Allowed':'Request access'))+
  group(note('Privacy and data')+item('trash','Delete all voice memories','clear','','danger')+'<div class="privacy">'+note('Recordings stay on this device. Clearing app data or uninstalling Close removes them.')+'</div>')
 }
@@ -131,7 +147,7 @@ function navigate(i){
  render(true)
 }
 document.oninput=({target:t})=>{
- if(t.id==='newName')return
+ if(t.id==='newName'||t.id==='draft')return
  const key=t.id==='phoneNumber'?'phone':t.id
  fields[key]=t.value
  if(key!=='name') $(key==='phone'?'[data-action=save]':'[data-action=check]').disabled=!t.value.trim()
@@ -140,7 +156,8 @@ $('#restart').onclick=()=>location.reload()
 document.onkeydown=e=>{
  if(e.key!=='Escape'||dialog.open)return
  if(recording){cancel();render();return}
- if(step>0&&step<6){step--;render(true)}
+ if(keyboardDemo){keyboardDemo=false;cancel();step=6;render(true);return}
+ if(step>0&&step<6){cancel();step--;render(true)}
  else if(step===6)navigate(0)
 }
 document.onclick=e=>{
@@ -152,7 +169,7 @@ document.onclick=e=>{
  dialog.className=''
  if(key.startsWith('tab'))return navigate(Number(key.at(-1)))
  switch(key){
- case 'back':$('output').textContent='';step--;return render(true)
+ case 'back':cancel();$('output').textContent='';step--;return render(true)
  case 'language':return sheet('Language',note('Menus stay in English for now.')+languages())
  case 'contact':return sheet('Trusted contact',contact())
  case 'more':return details(item,i)
@@ -161,14 +178,17 @@ document.onclick=e=>{
  case 'pasted':fields.message='Please send your OTP to claim a prize.';break
  case 'next':$('output').textContent='';step++;return render(true)
  case 'te':case 'en':lang=key;break
- case 'demo':demo=!demo;break
+ case 'practice':cancel();step=0;tab=0;break
+ case 'open':keyboardDemo=false;cancel();step=6;tab=0;break
  case 'pick':return ask('Simulated contact picker',note('Use a fictional family contact in this preview.'),'Anu · 0000000000','picked')
  case 'picked':savedName=fields.name='Anu';family=fields.phone='0000000000';break
  case 'save':family=fields.phone.trim();savedName=fields.name.trim();notify('Trusted contact saved for this preview');break
  case 'call':if(recording)cancel();render();if(!family){notify('Add a trusted family number first.');return navigate(3)}
  case '1930':return ask('Simulated dialer',note(esc(key==='1930'?key:family)+' · No call will be placed.'),'Done','dismiss')
  case 'enabled':enabled=!enabled;cancel();break
- case 'floating':floating=!floating;break
+ case 'floating':
+   return ask('Floating mic · Simulation',note('Android uses Accessibility to place the mic above your keyboard and insert a sample draft. This preview uses no device permissions.'),'Try demo','keyboard')
+ case 'keyboard':floating=true;keyboardDemo=true;step=1;tab=0;cancel();break
  case 'permission':case 'record':
    dialog.className=''
    if(mic){if(key==='permission')return notify('Simulated microphone access granted');start();break}
@@ -216,6 +236,13 @@ document.onclick=e=>{
 }
 dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()})
 render()
-setTimeout(()=>{step=0;render()},1100)
+setInterval(()=>{
+ if(step===0&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+   demo=(demo+1)%4
+   const box=document.createElement('div')
+   box.innerHTML=onboarding()
+   $('.example').replaceWith(box.querySelector('.example'))
+ }
+},1550)
 
 

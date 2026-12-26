@@ -16,6 +16,8 @@ private const val MAX_AUDIO = 2 * 1024 * 1024
 private const val MAX_TEXT = 2000
 
 internal interface CloseServices : MosamService {
+    // Phase 3 stays local even when other features use a live gateway.
+    val conversations: ConversationService get() = BundledConversations
     val live: Boolean
     suspend fun transcribe(file: File): String
     suspend fun cleanup(text: String): String
@@ -25,10 +27,20 @@ internal interface CloseServices : MosamService {
 
 internal class MockCloseServices : CloseServices, MosamService by MockMosamService() {
     override val live = false
-    override suspend fun transcribe(file: File) = "Voice preview"
+    override suspend fun transcribe(file: File) = "[Demo] Amma, I will call tonight."
     override suspend fun cleanup(text: String) = text
     override suspend fun speak(text: String): ByteArray = throw ServiceFailure("Speech is unavailable in preview mode.")
-    override suspend fun title(transcript: String) = "Voice memory"
+    override suspend fun title(transcript: String): String {
+        val subject = when {
+            transcript.contains("birthday", true) -> "Birthday wishes"
+            transcript.contains("bless", true) -> "Family blessings"
+            transcript.contains("recipe", true) -> "Family recipe"
+            transcript.contains("advice", true) -> "Family advice"
+            transcript.contains("call tonight", true) -> "Calling Amma tonight"
+            else -> "Family conversation"
+        }
+        return "[Demo] $subject"
+    }
 }
 
 internal class ServiceFailure(message: String) : IOException(message)

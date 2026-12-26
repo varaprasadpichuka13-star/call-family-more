@@ -8,6 +8,16 @@ import java.io.File
 class AudioController(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var player: MediaPlayer? = null
+    private var durationMs = 0
+
+    // The UI only polls during playback. Reading position while preparing can
+    // put MediaPlayer into its error state on some Android versions.
+    fun playbackFraction(): Float {
+        val active = player ?: return 0f
+        if (durationMs <= 0) return 0f
+        return try { (active.currentPosition.toFloat() / durationMs).coerceIn(0f, 1f) }
+        catch (_: IllegalStateException) { 0f }
+    }
     private var output: File? = null
 
     fun start(file: File) {
@@ -66,7 +76,10 @@ class AudioController(private val context: Context) {
             active.setDataSource(file.absolutePath)
             active.setOnPreparedListener {
                 if (player === active) {
-                    try { active.start() }
+                    try {
+                        active.start()
+                        durationMs = active.duration
+                    }
                     catch (_: IllegalStateException) { stopPlayback(); onError() }
                 }
             }
@@ -87,6 +100,7 @@ class AudioController(private val context: Context) {
     fun stopPlayback() {
         val active = player
         player = null
+        durationMs = 0
         active?.release()
         playbackCleanup?.invoke()
         playbackCleanup = null

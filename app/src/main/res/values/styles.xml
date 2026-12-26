@@ -1,4 +1,5 @@
 <resources>
+    <style name="SidebyLaunch" parent="CloseTheme" />
     <style name="CloseTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#FCFCFC</item>
         <item name="android:windowLightStatusBar">true</item>

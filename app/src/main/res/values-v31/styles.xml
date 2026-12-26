@@ -1,0 +1,6 @@
+<resources>
+    <style name="SidebyLaunch" parent="CloseTheme">
+        <item name="android:windowSplashScreenBackground">#FCFCFC</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/sideby_wave</item>
+    </style>
+</resources>

@@ -1,10 +1,14 @@
 @file:OptIn(androidx.compose.ui.text.ExperimentalTextApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.ammaclose.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -21,7 +25,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import androidx.core.graphics.PathParser
 import com.ammaclose.app.R
-import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 object Palette {
@@ -57,20 +60,29 @@ fun type(size: Int, line: Int, medium: Boolean = false, face: FontFamily = sans)
     TextStyle(fontFamily = face, fontSize = size.sp, lineHeight = line.sp,
         fontWeight = if (medium) FontWeight.Medium else FontWeight.Normal)
 val appTypography = Typography(
-    headlineMedium = type(28,36,true,display).copy(letterSpacing=(-0.56).sp),
-    headlineSmall = type(24,32,true,display),
-    titleLarge = type(20,28,true,display),
+    headlineMedium = type(24,32,true,display).copy(letterSpacing=(-0.56).sp),
+    headlineSmall = type(21,28,true,display),
+    titleLarge = type(18,24,true,display),
     titleMedium = type(16,24,true),
     bodyLarge = type(16,24),
     bodyMedium = type(14,20),
     labelLarge = type(15,22,true),
     labelSmall = type(12,18,true)
 )
-private val LocalIcons = staticCompositionLocalOf<JSONObject> { error("Missing theme") }
+// Activity and keyboard overlays can be recreated often. Keep only immutable
+// bundled geometry here, never an Activity, service or view.
+private object Icons {
+    private var definitions: JSONObject? = null
+    private val paths = mutableMapOf<String, Path>()
+    fun path(resources: android.content.res.Resources, name: String): Path = paths.getOrPut(name) {
+        val data = definitions ?: JSONObject(resources.openRawResource(R.raw.icons)
+            .bufferedReader().use { it.readText() }).also { definitions = it }
+        PathParser.createPathFromPathData(data.getString(name))!!.asComposePath()
+    }
+}
+
 @Composable fun AmmaTheme(content: @Composable () -> Unit) {
-    val resources = LocalContext.current.resources
-    val icons = remember { JSONObject(resources.openRawResource(R.raw.icons).bufferedReader().use { it.readText() }) }
-    CompositionLocalProvider(LocalIcons provides icons, LocalContentColor provides Palette.text) {
+    CompositionLocalProvider(LocalMotion provides systemMotionEnabled(), LocalContentColor provides Palette.text) {
         MaterialTheme(colorScheme = lightColorScheme(primary = Palette.primary, onPrimary = Palette.onPrimary,
             background = Palette.background, onBackground = Palette.text, surface = Palette.raised,
             surfaceContainerHigh = Palette.raised, onSurface = Palette.text, onSurfaceVariant = Palette.secondary,
@@ -78,11 +90,12 @@ private val LocalIcons = staticCompositionLocalOf<JSONObject> { error("Missing t
             shapes = Shapes(extraLarge = modalShape), typography = appTypography, content = content)
     }
 }
-@Composable fun Glyph(name: String, tint: Color = LocalContentColor.current, side: Dp = 24.dp) {
-    val icons = LocalIcons.current
-    val path = remember(name) { PathParser.createPathFromPathData(icons.getString(name))!!.asComposePath() }
+@Composable fun Glyph(name: String, tint: Color = LocalContentColor.current, side: Dp = 24.dp, fill: Float = 0f) {
+    val resources = LocalContext.current.resources
+    val path = remember(name) { Icons.path(resources, name) }
     Canvas(Modifier.size(side)) {
         scale(size.width / 24f, pivot = Offset.Zero) {
+            if (fill > 0f) drawPath(path, tint, alpha = fill)
             drawPath(path, tint, style = Stroke(if (name == "more") 3f else 1.75f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
@@ -97,7 +110,9 @@ private val LocalIcons = staticCompositionLocalOf<JSONObject> { error("Missing t
 @Composable fun Copy(text: String) = Text(text, style = appTypography.bodyLarge, color = Palette.secondary)
 @Composable fun Action(text: String, onClick: () -> Unit, modifier: Modifier = full, secondary: Boolean = false,
                        enabled: Boolean = true, icon: String? = null) {
-    Button(onClick, modifier.heightIn(min = target), enabled, shape = CircleShape,
+    val source = remember { MutableInteractionSource() }
+    Button(onClick, modifier.heightIn(min = target).pressFeedback(source), enabled, shape = CircleShape,
+        interactionSource = source,
         colors = ButtonDefaults.buttonColors(if (secondary) Palette.surface else Palette.primary,
             if (secondary) Palette.text else Palette.onPrimary, Palette.subtle, Palette.muted),
         contentPadding = PaddingValues(12.dp,8.dp)) {
@@ -109,24 +124,31 @@ private val LocalIcons = staticCompositionLocalOf<JSONObject> { error("Missing t
     TextButton(click, Modifier.heightIn(min = target), colors = ButtonDefaults.textButtonColors(contentColor = Palette.link)) { Text(label) }
 }
 @Composable fun Round(icon: String, label: String, click: () -> Unit, dark: Boolean = false, size: Dp = target) {
-    Box(Modifier.size(size).clip(CircleShape).background(if (dark) Palette.primary else Palette.surface)
-        .clickable(role = Role.Button, onClick = click).semantics { contentDescription = label }, Alignment.Center) {
-        Glyph(icon, if (dark) Color.White else Palette.text, if (size > target) 32.dp else 24.dp)
+    val source = remember { MutableInteractionSource() }
+    Box(Modifier.size(size).pressFeedback(source).clip(CircleShape).background(if (dark) Palette.primary else Palette.surface)
+        .clickable(interactionSource = source, indication = LocalIndication.current, role = Role.Button, onClick = click)
+        .semantics { contentDescription = label }, Alignment.Center) {
+        Box(Modifier.arrive(icon, 3.dp, initial = false)) {
+            Glyph(icon, if (dark) Color.White else Palette.text, if (size > target) 32.dp else 24.dp)
+        }
     }
 }
 @Composable fun PairActions(content: @Composable RowScope.() -> Unit) {
     Row(full, horizontalArrangement = gap(3), content = content)
 }
-@Composable fun TextEntry(value: String, onChange: (String) -> Unit, label: String, minLines: Int = 1) {
+@Composable fun TextEntry(value: String, onChange: (String) -> Unit, label: String, minLines: Int = 1,
+                         keyboardOptions: KeyboardOptions = KeyboardOptions.Default) {
     Column(verticalArrangement = gap(1)) {
         Note(label)
         var focused by remember { mutableStateOf(false) }
+        val outline by animateColorAsState(if (focused) Palette.link else Palette.border, tween(RESPONSE), label = "Focus")
         androidx.compose.foundation.text.BasicTextField(value, onChange,
             full.onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label }.background(Palette.raised,fieldShape)
-                .border(1.dp, if (focused) Palette.link else Palette.border,fieldShape)
+                .border(1.dp, outline,fieldShape)
                 .heightIn(min = target).padding(12.dp),
             textStyle = type(16,24,face = if (value.any { it in '\u0C00'..'\u0C7F' }) telugu else sans).copy(color = Palette.text),
-            singleLine = minLines == 1, minLines = minLines, cursorBrush = SolidColor(Palette.link))
+            singleLine = minLines == 1, minLines = minLines, cursorBrush = SolidColor(Palette.link),
+            keyboardOptions = keyboardOptions)
     }
 }
 @Composable fun Item(icon: String, label: String, detail: String = "", danger: Boolean = false,
@@ -137,16 +159,15 @@ private val LocalIcons = staticCompositionLocalOf<JSONObject> { error("Missing t
         else -> full.clickable(role = Role.Button, onClick = click)
     }
     val color = if (danger) Palette.danger else Palette.text
-    Row(touch.heightIn(min = 60.dp).padding(vertical = 8.dp), gap(3),center) {
+    Row(touch.heightIn(min = 52.dp).padding(vertical = 8.dp), gap(3),center) {
         if (icon.isNotEmpty()) Glyph(icon, color)
         Column(Modifier.weight(1f)) {
             Text(label, color = color, style = type(16,24,true,if (label == "తెలుగు") telugu else sans))
             if (detail.isNotEmpty()) Note(detail)
         }
         when {
-            checked != null -> Box(Modifier.size(44.dp,26.dp).background(if (checked) Palette.primary else Palette.muted,CircleShape).padding(3.dp),
-                if (checked) Alignment.CenterEnd else Alignment.CenterStart) { Box(Modifier.size(20.dp).background(Color.White,CircleShape)) }
-            selected == true -> Glyph("check",Palette.link)
+            checked != null -> SwitchTrack(checked)
+            selected == true -> Box(Modifier.arrive(distance = 3.dp)) { Glyph("check",Palette.link) }
             selected == null && !danger -> Glyph("next",Palette.muted,20.dp)
         }
     }
@@ -162,19 +183,31 @@ private val LocalIcons = staticCompositionLocalOf<JSONObject> { error("Missing t
     }
 }
 @Composable fun Wave(live: Boolean = false, peak: () -> Int = { 0 }, width: Dp = 176.dp) {
-    var samples by remember(live) { mutableStateOf(List(37) { 0f }) }
-    LaunchedEffect(live) {
-        while (live) {
-            samples = samples.drop(1) + kotlin.math.sqrt(peak().coerceIn(0,32767)/32767f)
-            delay(65)
+    val moving = live && motionEnabled()
+    val samples = remember(moving) { FloatArray(38) }
+    val currentPeak by rememberUpdatedState(peak)
+    var fraction by remember(moving) { mutableFloatStateOf(0f) }
+    LaunchedEffect(moving) {
+        if (!moving) return@LaunchedEffect
+        var last = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            if (now - last >= 80_000_000L) {
+                samples.copyInto(samples, endIndex = samples.size, startIndex = 1)
+                samples[37] = kotlin.math.sqrt(currentPeak().coerceIn(0,32767) / 32767f)
+                last = now
+            }
+            fraction = (now - last) / 80_000_000f
         }
     }
-    Canvas(Modifier.width(width).height(48.dp)) {
-        samples.forEachIndexed { i, value ->
-            val x = (i + 0.5f) * size.width / samples.size
-            val level = if (live) value else (1f - kotlin.math.abs(i-18)/19f) * (0.22f + (i*7%13)/16f)
+    Canvas(Modifier.width(width).height(36.dp)) {
+        val t = fraction
+        for (i in 0 until 37) {
+            val x = (i + 0.5f) * size.width / 37
+            val level = if (moving) samples[i] + (samples[i+1] - samples[i]) * t
+                else (1f - kotlin.math.abs(i-18)/19f) * (0.22f + (i*7%13)/16f)
             val h = size.height * (0.045f + level * 0.4f)
-            drawLine(if (live) Palette.accent else Palette.primary, Offset(x,size.height/2-h),Offset(x,size.height/2+h),2.dp.toPx(), StrokeCap.Round)
+            drawLine(Palette.primary, Offset(x,size.height/2-h),Offset(x,size.height/2+h),2.dp.toPx(), StrokeCap.Round)
         }
     }
 }
@@ -183,7 +216,7 @@ private val LocalIcons = staticCompositionLocalOf<JSONObject> { error("Missing t
         Note("Recording")
         Row(Modifier.widthIn(max = 280.dp).fillMaxWidth(), Arrangement.SpaceBetween,center) {
             Round("cancel","Cancel recording",cancel)
-            Box(Modifier.weight(1f), Alignment.Center) { Wave(true,peak,140.dp) }
+            Box(Modifier.weight(1f), Alignment.Center) { Wave(true,peak,112.dp) }
             Round("check","Finish recording",finish,true)
         }
     }
